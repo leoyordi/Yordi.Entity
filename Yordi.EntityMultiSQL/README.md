@@ -250,6 +250,9 @@ await conexao.DisposeAsync();
 
 ## Evolução (resumo)
 
+- **1.3.1**
+  - **Atualização:** dependência `Yordi.Tools` para `1.0.23` (com `ControleAlteracao` por cadeia de chamada via `AsyncLocal`)
+  - **Compatibilidade:** sem mudança de API pública no ORM; adoção do novo comportamento de autoria ocorre via pacote `Yordi.Tools`
 - **1.3.0**
   - **Novo:** resultado encapsulado `Result<T>` + `StatusOperacao` (`Sucesso`, `NaoEncontrado`, `Conflito`, `Bloqueado`, `Erro`) — elimina a ambiguidade de `null`/`false`/`0` e a corrida do campo `Mensagem` compartilhado
   - **Novo:** `RepositorioResult<T>` — classe-base que herda de `RepositorioAsyncAbstract` e oculta (via `new`) os métodos públicos, retornando sempre `Result<T>`; o SQL permanece único na base
