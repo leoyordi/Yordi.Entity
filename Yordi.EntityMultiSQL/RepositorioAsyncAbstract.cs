@@ -158,6 +158,12 @@ namespace Yordi.EntityMultiSQL
                 if (coluna != null)
                     coluna.Valor = ControleAlteracao.Usuario;
             }
+            if (ControleAlteracao.TipoAutor != null)
+            {
+                coluna = colunas.Find(m => m.Campo == nameof(Basico.TipoAutorInclusao));
+                if (coluna != null)
+                    coluna.Valor = ControleAlteracao.TipoAutor;
+            }
             coluna = colunas.Find(m => m.Campo == nameof(Basico.Origem));
             if (coluna != null)
                 coluna.Valor = ControleAlteracao.Origem ?? Environment.MachineName;
@@ -219,6 +225,12 @@ namespace Yordi.EntityMultiSQL
                 coluna = colunas.Find(m => m.Campo == nameof(Basico.UsuarioAlteracao));
                 if (coluna != null)
                     coluna.Valor = ControleAlteracao.Usuario;
+            }
+            if (ControleAlteracao.TipoAutor != null)
+            {
+                coluna = colunas.Find(m => m.Campo == nameof(Basico.TipoAutorAlteracao));
+                if (coluna != null)
+                    coluna.Valor = ControleAlteracao.TipoAutor;
             }
             coluna = colunas.Find(m => m.Campo == nameof(Basico.Origem));
             if (coluna != null)
@@ -1007,6 +1019,8 @@ namespace Yordi.EntityMultiSQL
                             a.Origem = origem;
                             a.UsuarioAlteracao = ControleAlteracao.Usuario;
                             a.UsuarioInclusao = ControleAlteracao.Usuario;
+                            a.TipoAutorAlteracao = ControleAlteracao.TipoAutor;
+                            a.TipoAutorInclusao = ControleAlteracao.TipoAutor;
                             return m;
                         })
                         .ToList();
@@ -1020,6 +1034,8 @@ namespace Yordi.EntityMultiSQL
                             a.Origem = origem;
                             a.UsuarioAlteracao = ControleAlteracao.Usuario;
                             a.UsuarioInclusao = ControleAlteracao.Usuario;
+                            a.TipoAutorAlteracao = ControleAlteracao.TipoAutor;
+                            a.TipoAutorInclusao = ControleAlteracao.TipoAutor;
                             return m;
                         })
                         .ToList();
@@ -1269,6 +1285,7 @@ namespace Yordi.EntityMultiSQL
                             a.Origem = origem;
                             a.DataAlteracao = now;
                             a.UsuarioAlteracao = ControleAlteracao.Usuario;
+                            a.TipoAutorAlteracao = ControleAlteracao.TipoAutor;
                         });
                     else
                         l.ForEach(m =>
@@ -1276,6 +1293,7 @@ namespace Yordi.EntityMultiSQL
                             ICommonColumns a = (ICommonColumns)m;
                             a.Origem = origem;
                             a.UsuarioAlteracao = ControleAlteracao.Usuario;
+                            a.TipoAutorAlteracao = ControleAlteracao.TipoAutor;
                         });
                 }
 
@@ -1399,6 +1417,8 @@ namespace Yordi.EntityMultiSQL
                                 a.Origem = origem;
                                 a.UsuarioAlteracao = ControleAlteracao.Usuario;
                                 a.UsuarioInclusao = ControleAlteracao.Usuario;
+                                a.TipoAutorAlteracao = ControleAlteracao.TipoAutor;
+                                a.TipoAutorInclusao = ControleAlteracao.TipoAutor;
                                 return m;
                             })
                             .ToList();
@@ -1412,6 +1432,8 @@ namespace Yordi.EntityMultiSQL
                                 a.Origem = origem;
                                 a.UsuarioAlteracao = ControleAlteracao.Usuario;
                                 a.UsuarioInclusao = ControleAlteracao.Usuario;
+                                a.TipoAutorAlteracao = ControleAlteracao.TipoAutor;
+                                a.TipoAutorInclusao = ControleAlteracao.TipoAutor;
                                 return m;
                             })
                             .ToList();
@@ -1575,6 +1597,8 @@ namespace Yordi.EntityMultiSQL
                     objD.DataAlteracao = DateTime.UtcNow;
                 if (string.IsNullOrEmpty(objD.UsuarioAlteracao) && !string.IsNullOrEmpty(ControleAlteracao.Usuario))
                     objD.UsuarioAlteracao = ControleAlteracao.Usuario;
+                if (objD.TipoAutorAlteracao == null && ControleAlteracao.TipoAutor != null)
+                    objD.TipoAutorAlteracao = ControleAlteracao.TipoAutor;
             }
 
             return await ExecuteFullWriteAsync(async () =>
