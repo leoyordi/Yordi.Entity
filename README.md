@@ -19,6 +19,6 @@ dotnet add package Yordi.EntityMultiSQL
 
 ## Qual Yordi.Tools
 
-Esta biblioteca depende do **Yordi.Tools 1.x** (hoje, 1.0.23), que vem junto pelo NuGet. O **Yordi.Tools 2.0 não serve**: é outra biblioteca, sem as classes de banco. O NuGet aceita instalá-lo por cima, mas o projeto não compila.
+Esta biblioteca depende do **Yordi.Tools 1.x** (hoje, 1.0.23), que vem junto pelo NuGet. O **Yordi.Tools 2.0 não serve**: é outra biblioteca, sem as classes de banco. O NuGet só avisa (`NU1608`) ao instalá-lo por cima, e o projeto não compila.
 
 Licença [MIT](LICENSE).

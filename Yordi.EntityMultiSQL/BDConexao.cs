@@ -23,11 +23,11 @@ namespace Yordi.EntityMultiSQL
         private bool _nova;
 
         /// <summary>
-        /// Manager estático compartilhado: configuração WAL, semáforo de escrita e shutdown.
-        /// Estático porque todas as instâncias que acessam o mesmo arquivo .db
-        /// devem compartilhar o mesmo semáforo e estado WAL.
+        /// Gerenciador do arquivo desta conexão: configuração WAL e shutdown.
+        /// Um por instância: enquanto foi estático, o primeiro arquivo aberto valia para
+        /// todas as conexões do programa. O semáforo de escrita continua único, dentro dele.
         /// </summary>
-        private static SQLiteConnectionManager? _sqliteManager;
+        private SQLiteConnectionManager? _sqliteManager;
 
         public TipoDB TipoDB { get { return _dbConfig.TipoDB; } }
 

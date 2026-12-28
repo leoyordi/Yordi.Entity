@@ -1,6 +1,5 @@
 using Xunit;
 
-// A biblioteca usa estado estático (SQLiteConnectionManager, _writeLock) por presumir
-// um único banco por processo. Rodar testes com bancos distintos em paralelo embaralha
-// esse estado, então serializamos a execução.
+// O semáforo de escrita e o pool do SQLite são do processo inteiro: um teste que encerra a
+// conexão ou segura o semáforo interfere nos outros. Por isso, um de cada vez.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]

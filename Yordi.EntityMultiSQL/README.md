@@ -16,7 +16,7 @@ dotnet add package Yordi.EntityMultiSQL
 
 Requer .NET 8 ou superior. Traz junto `Yordi.Tools` 1.0.23, `System.Data.SQLite` 2.0.3, `SQLitePCLRaw` 3.0.3 e `MySql.Data` 9.7.0.
 
-> **Não atualize o `Yordi.Tools` para a 2.0.** É outra biblioteca com o mesmo nome, sem `DBConfig`, `Chave`, `Basico`, os atributos nem `EventBaseClass`, que esta usa. O NuGet aceita a troca, mas o projeto não compila. O código certo está no ramo [`1.x`](https://github.com/leoyordi/Yordi.Tools/tree/1.x).
+> **Não atualize o `Yordi.Tools` para a 2.0.** É outra biblioteca com o mesmo nome, sem `DBConfig`, `Chave`, `Basico`, os atributos nem `EventBaseClass`, que esta usa. O NuGet só avisa (`NU1608`), e o projeto não compila. O código certo está no ramo [`1.x`](https://github.com/leoyordi/Yordi.Tools/tree/1.x).
 
 ---
 
@@ -173,13 +173,16 @@ await conexao.DisposeAsync();
 
 As gravações do programa passam uma por vez, com espera de até 30 segundos. Cada operação abre a própria conexão.
 
+Para usar mais de um banco, crie um `BDConexao` para cada arquivo. Eles não se misturam, mas a fila de gravação é uma só para o programa.
+
+> **Vem da 1.3.2 ou anterior e usa dois arquivos SQLite no mesmo programa?** Até ali, tudo ia para o primeiro arquivo aberto. Ao atualizar, o segundo passa a ser usado e começa vazio: os dados dele estão no primeiro.
+
 ---
 
 ## Limitações conhecidas
 
-Conferidas na 1.3.2:
+Conferidas na 1.3.3:
 
-- **Um banco SQLite por programa.** A primeira conexão define o arquivo. Um segundo `BDConexao`, com outro arquivo, **lê e grava no primeiro**, sem avisar, até que uma conexão que já foi usada seja descartada (`Dispose`).
 - **Lista sem resultado é `null`**, não uma lista vazia. Com `Result`, vem `NaoEncontrado`.
 - **Atualizar exige ao menos uma coluna além da chave.** Sem ela, o SQL sai inválido e dá erro.
 - **Texto nulo é gravado como vazio.** Por isso um índice único em coluna de texto opcional aceita só um registro sem valor.
@@ -191,6 +194,10 @@ Conferidas na 1.3.2:
 
 ## Evolução (resumo)
 
+- **1.3.3**
+  - **Fix:** dois ou mais bancos SQLite no mesmo programa: cada `BDConexao` usa o arquivo do seu `DBConfig`. Antes, todas liam e gravavam no primeiro arquivo aberto
+  - **Atenção:** quem já usava dois arquivos tem os dados do segundo dentro do primeiro
+  - dependência: `Yordi.Tools` limitado à 1.x (1.0.23 ou superior, abaixo de 2.0)
 - **1.3.2**
   - **Novo:** propagação de `ControleAlteracao.TipoAutor` nos mesmos fluxos em que o ORM já propagava `ControleAlteracao.Usuario`
   - **Novo:** `Insert`/`Update` por coluna agora preenchem `TipoAutorInclusao` e `TipoAutorAlteracao` quando presentes no POCO

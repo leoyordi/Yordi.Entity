@@ -12,11 +12,16 @@
 	</Description>
 	<PackageTags>Yordi;Tools;Ferramentas;Entity;MySQL;SQLite;Index;Partial Index;Database</PackageTags>
 	<PackageId>Yordi.EntityMultiSQL</PackageId>
-	  <Version>1.3.2</Version>
+	  <Version>1.3.3</Version>
 	<Company>Yordi Sistemas Inteligentes</Company>
 	<RepositoryUrl>https://github.com/leoyordi/Yordi.Entity</RepositoryUrl>
 	<PackageReadmeFile>README.md</PackageReadmeFile>
 	<PackageReleaseNotes>
+			v1.3.3:
+			- Fix: dois ou mais bancos SQLite no mesmo programa. Cada BDConexao passa a usar o arquivo do seu DBConfig; antes, todas liam e gravavam no primeiro arquivo aberto.
+			- ATENÇÃO: se o seu programa já usava dois arquivos, os dados do segundo estão no primeiro. Ao atualizar, o segundo passa a ser usado e começa vazio.
+			- Dependência limitada a Yordi.Tools 1.x (1.0.23 ou superior, abaixo de 2.0). A 2.0 é outra biblioteca.
+			- README refeito e conferido com o código.
 			v1.3.2:
 			- Novo: propagação de ControleAlteracao.TipoAutor nos mesmos fluxos em que o ORM já propagava ControleAlteracao.Usuario.
 			- Insert/Update por coluna agora preenchem TipoAutorInclusao e TipoAutorAlteracao quando presentes no POCO.
@@ -62,7 +67,7 @@
 	  <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
 	  <PackageReference Include="SQLitePCLRaw.core" Version="3.0.3" />
 	  <PackageReference Include="System.Data.SQLite" Version="2.0.3" />
-	  <PackageReference Include="Yordi.Tools" Version="1.0.23" />
+	  <PackageReference Include="Yordi.Tools" Version="[1.0.23,2.0.0)" />
 	  <None Include="README.md" Pack="true" PackagePath="\" />
 	</ItemGroup>
 
