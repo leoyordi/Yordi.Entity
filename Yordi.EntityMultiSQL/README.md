@@ -1,78 +1,12 @@
 # Yordi.EntityMultiSQL
 
-Framework .NET para mapeamento POCO → SQL, CRUD assíncrono, criação/atualização de tabelas e gerenciamento automático de índices (incluindo índices parciais).
+Lê classes POCO por reflexão, cria e atualiza as tabelas e faz o CRUD assíncrono, sem escrever SQL.
 
-## ⚠️ Posicionamento atual da biblioteca
-
-> **Importante:** a biblioteca **não é mais especializada para MySQL**.  
-> Apesar do nome `MultiSQL`, o design atual está orientado a um núcleo multibanco, com foco prático em SQLite e MySQL no runtime de conexão.
-
----
-
-## Principais recursos
-
-- CRUD assíncrono com repositórios genéricos
-- Resultado encapsulado por operação (`Result<T>` / `RepositorioResult<T>`) — distingue sucesso, não-encontrado, conflito, bloqueio e erro
-- Criação e atualização de tabelas por reflexão de POCOs
-- Gerenciamento automático de índices:
-  - simples
-  - compostos
-  - parciais (`WHERE`)
-- Suporte a atributos de mapeamento (`Key`, `Autoincrement`, etc.)
-- Tratamento de concorrência no SQLite com:
-  - `BusyTimeout`
-  - WAL mode (`PRAGMA journal_mode=WAL`)
-  - lock de escrita coordenado por semáforo
-- Checkpoint manual para cenários de pausa/continuidade de serviço
-- Encerramento gracioso de conexão SQLite com checkpoint WAL no shutdown
-
----
-
-## Novidades da linha 1.2.x
-
-A evolução recente consolidou o comportamento de concorrência e encerramento no SQLite.
-
-### 1) `SQLiteConnectionManager`
-
-Gerencia o ciclo de vida da conexão SQLite:
-
-- criação de conexão com `BusyTimeout` automático
-- habilitação idempotente de WAL mode
-- conexão por operação: cada chamada a `CriarConexao()` retorna uma nova `SQLiteConnection`; o pool nativo do SQLite reaproveita a conexão nativa — instanciar o objeto .NET é barato
-- serialização de escrita com `SemaphoreSlim` estático
-- checkpoint manual sem alterar `journal_mode`:
-  - **`CheckpointAsync`** (via `CheckpointSQLiteAsync`): `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA shrink_memory`
-- dois caminhos de encerramento:
-  - **`EncerrarAsync`** (via `Dispose`/`DisposeAsync`): aguarda lock de escrita, `PRAGMA wal_checkpoint(TRUNCATE)`, `PRAGMA shrink_memory`, fechamento e limpeza de pool
-  - **`LiberarLocksAsync`** (via `LiberarLocksSQLiteAsync`): limpeza de pool, checkpoint, `PRAGMA journal_mode=DELETE` (remove arquivos `-wal`/`-shm`), segundo checkpoint, `PRAGMA shrink_memory`, fechamento e limpeza de pool
-
-### 2) `IBDConexao` com controle operacional
-
-Além de abrir conexão, agora expõe métodos explícitos para lock/shutdown:
-
-- `AguardarLockEscritaAsync(...)`
-- `LiberarLockEscrita()`
-- `ResetarConexao()`
-- `CheckpointSQLiteAsync()`
-- `LiberarLocksSQLiteAsync()`
-
-### 3) `BDConexao` mais resiliente
-
-- delega o comportamento SQLite ao `SQLiteConnectionManager`
-- **conexão por operação para SQLite:** cada chamada a `ObterConexaoAsync` cria uma nova `SQLiteConnection` — elimina `ObjectDisposedException` causado por compartilhamento de instância entre threads
-- mantém reset de conexão para recuperação em cenários de lock/estado inválido
-- suporta descarte síncrono e assíncrono (`Dispose` / `DisposeAsync`)
-
----
-
-## Requisitos
-
-- .NET 8.0
-- `Yordi.Tools` (compatível com a versão definida no projeto)
-- `System.Data.SQLite`
-- `MySql.Data`
-
----
+| Banco | Situação |
+|---|---|
+| SQLite | É o uso principal: WAL, espera por bloqueio e encerramento limpo |
+| MySQL | Conexão, tabelas e CRUD |
+| SQL Server | **Não funciona**: abrir a conexão lança `NotSupportedException` |
 
 ## Instalação
 
@@ -80,176 +14,188 @@ Além de abrir conexão, agora expõe métodos explícitos para lock/shutdown:
 dotnet add package Yordi.EntityMultiSQL
 ```
 
+Requer .NET 8 ou superior. Traz junto `Yordi.Tools` 1.0.23, `System.Data.SQLite` 2.0.3, `SQLitePCLRaw` 3.0.3 e `MySql.Data` 9.7.0.
+
+> **Não atualize o `Yordi.Tools` para a 2.0.** É outra biblioteca com o mesmo nome, sem `DBConfig`, `Chave`, `Basico`, os atributos nem `EventBaseClass`, que esta usa. O NuGet aceita a troca, mas o projeto não compila. O código certo está no ramo [`1.x`](https://github.com/leoyordi/Yordi.Tools/tree/1.x).
+
 ---
 
-## Uso rápido
+## Uso
 
-### 1) Configuração (`DBConfig`)
-
-Exemplo típico para SQLite:
+### 1. A entidade
 
 ```csharp
+using System.ComponentModel.DataAnnotations;   // [Key]
+using Yordi.Tools;                             // Basico; [POCOtoDB] e [AutoIncrement] estão em System
+
+[POCOtoDB(POCOType.CADASTRO)]
+public class Produto : CommonColumns, IAuto, IDescricao
+{
+    [AutoIncrement] public int Auto { get; set; }
+    [Key] public string Codigo { get; set; } = "";
+    public string? Descricao { get; set; }
+    public decimal Preco { get; set; }
+    [BDIgnorar] public List<string> Fotos { get; set; } = [];
+}
+```
+
+- O nome da classe é o da tabela. `[Column("nome")]` muda o da coluna.
+- Com `[AutoIncrement]`, ele é a chave primária e as colunas `[Key]` formam um índice único, que impede repetição. Sem ele, no MySQL as `[Key]` são a chave primária; no SQLite continuam como índice único.
+- Para localizar um registro, usa o autoincremento se for maior que zero; senão, as `[Key]`; sem nenhum dos dois, todas as colunas.
+- `CommonColumns` é opcional e acrescenta data, usuário e origem da inclusão e da alteração. `Basico` já traz também `Auto` e `Descricao`.
+
+### 2. A conexão e as tabelas
+
+```csharp
+using Yordi.EntityMultiSQL;
+
 var config = new DBConfig
 {
     TipoDB = TipoDB.SQLite,
-    Local = @".\\Database",
-    Database = "Topcon.Service.db",
-    TryReconnect = 3,
-    SecondsWaitToTry = 1,
+    Local = @"C:\MeuPrograma\Database",   // a pasta precisa existir
+    Database = "dados.db",                // o arquivo é criado
     UsarSQLiteWALMode = true
 };
-
 IBDConexao conexao = new BDConexao(config);
+
+// Uma vez, ao iniciar: cria o que falta. Nenhum repositório faz isso sozinho.
+var tabelas = new TableCheckByType(config.TipoDB, conexao);
+tabelas.ExceptionEvent += (erro, origem, linha, arquivo) => Console.WriteLine(erro);
+foreach (var tipo in conexao.Tabelas ?? [])
+    await tabelas.CriaTabela(tipo);
 ```
 
-### 2) Repositório
+`conexao.Tabelas` lista as classes com `[POCOtoDB]` dos assemblies **já carregados** ao criar a conexão. Inclui a `Temp_In_Use`, usada nas buscas com mais de 100 ids.
+
+Se a tabela já existe, só acrescenta as colunas novas. Ficam de fora chave, autoincremento e coluna obrigatória sem `[DefaultValue]` (texto pode). Nunca apaga nem muda o tipo de uma coluna. `CriaTabela(tipo, true)` **apaga a tabela e os dados** antes de recriar.
+
+### 3. O repositório
 
 ```csharp
-public class MeuRepositorio : RepositorioGenerico<MinhaEntidade>
-{
-    public MeuRepositorio(IBDConexao bd) : base(bd) { }
-}
+var produtos = new RepositorioGenerico<Produto>(conexao);
+
+var novo = await produtos.Incluir(new Produto { Codigo = "CP2", Descricao = "Cimento" });   // volta com Auto
+var um   = await produtos.Item(new Produto { Codigo = "CP2" });     // pela chave
+var dois = await produtos.Item(novo!.Auto);                         // pelo autoincremento
+await produtos.AtualizarOuIncluir(new Produto { Codigo = "CP2", Descricao = "Cimento CP II" });
+
+await produtos.Lista();                        // todos
+await produtos.Lista("cim");                   // descrição contém; se for número, busca pelo Auto (exige IAuto e IDescricao)
+await produtos.Lista([1, 2, 3]);               // ids
+await produtos.Lista(DateTime.Today, DateTime.Today.AddDays(1));   // por DataInclusao; o fim não entra
+await produtos.Lista([new Chave { Campo = "Preco", Operador = Operador.MAIORque, Valor = 10m, Tipo = Tipo.MONEY }]);
 ```
 
-### 3) Entidade POCO
+`Lista(p => p.Preco > 10)` também existe, mas **traz a tabela inteira para a memória** e filtra depois. Para filtrar no banco, use `Chave`.
 
-```csharp
-[POCOtoDB(Tipo = POCOType.CADASTRO)]
-public class MinhaEntidade
-{
-    [Autoincrement]
-    public int Auto { get; set; }
-
-    [Key]
-    public string Codigo { get; set; } = string.Empty;
-}
-```
+Para consultas próprias, herde de `RepositorioGenerico<T>` e use `ListaByTSQL` e `ExecuteSQL`.
 
 ---
 
-## Resultado encapsulado (`Result<T>`)
+## Erros: `Result<T>`
 
-Os métodos do repositório retornam `Task<T?>`, `bool` ou `int`. Esse retorno "cru" não distingue, por exemplo, *"não encontrei"* de *"deu erro"*, nem *"0 linhas afetadas"* de *"falha"* — a informação ficava apenas no campo `Mensagem` (compartilhado e sujeito a corrida em uso concorrente).
+Os métodos acima **não lançam exceção de banco**. Devolvem `null`, `false` ou `0` e avisam por `ExceptionEvent`, `ErroEvent` e `Mensagem`. Assim não dá para separar "não existe" de "deu erro".
 
-`RepositorioResult<T>` é uma **classe-base** que herda de `RepositorioAsyncAbstract<T>` e **oculta** (via `new`) os métodos públicos de dados, trocando o retorno cru (`Task<T?>` / `bool` / `int`) por um `Result<T>` explícito. Toda a lógica de SQL permanece na base; aqui só há a tradução do desfecho, capturando erros pelos eventos da instância (sem parsing de string). Use instanciando-a diretamente ou herdando dela.
-
-### Status possíveis (`StatusOperacao`)
-
-| Status | Significado |
-|---|---|
-| `Sucesso` | operou e teve efeito (achou / inseriu / atualizou) |
-| `NaoEncontrado` | executou sem erro, mas sem resultado (SELECT vazio, 0 linhas afetadas) |
-| `Conflito` | esperava um único registro e o `WHERE` casou com mais de um |
-| `Bloqueado` | bloqueio transitório (timeout de lock ou `database is locked`) — candidato a retry |
-| `Erro` | exceção do banco ou de mapeamento |
-
-### Uso
+`RepositorioResult<T>` e `RepositorioGenericoResult<T>` têm os mesmos métodos, com resposta explícita:
 
 ```csharp
-var repo = new RepositorioResult<MinhaEntidade>(conexao);
+var produtos = new RepositorioGenericoResult<Produto>(conexao);
 
-var r = await repo.Item(new MinhaEntidade { Codigo = "ABC" });
+var r = await produtos.Item(new Produto { Codigo = "CP2" });
 switch (r.Status)
 {
     case StatusOperacao.Sucesso:       Usar(r.Valor!);       break;
     case StatusOperacao.NaoEncontrado: Avisar("não existe"); break;
-    case StatusOperacao.Bloqueado:     AgendarRetry();       break; // transitório
-    case StatusOperacao.Erro:          Logar(r.Erro);        break; // r.Erro traz SQL e parâmetros em .Data
+    case StatusOperacao.Bloqueado:     AgendarRetry();       break;
+    default:                           Logar(r.Erro);        break;
 }
-
-// atalhos:  r.Sucesso · r.Falhou · r.Conflitou · r.Bloqueou · r.TemValor
-// dados:    r.Valor · r.LinhasAfetadas · r.Mensagem · r.Erro
 ```
 
-Em `Conflito`, `r.LinhasAfetadas` traz a quantidade de registros que casaram o critério. Em falhas, `r.Erro` preserva o contexto de diagnóstico (SQL e parâmetros em `Exception.Data`).
+| Status | Quando |
+|---|---|
+| `Sucesso` | Achou, incluiu ou alterou |
+| `NaoEncontrado` | Executou, mas sem registro |
+| `Conflito` | Em `AtualizarOuIncluir`, a condição casou com mais de um registro; a quantidade vem em `LinhasAfetadas` |
+| `Bloqueado` | Banco ocupado; vale tentar de novo |
+| `Erro` | Exceção do banco ou do mapeamento, inclusive **chave repetida**. `r.Erro.Data` traz o SQL e os parâmetros |
 
-> **Concorrência:** a captura de erro assina os eventos da instância **durante** a chamada. Use uma instância por operação lógica (o tempo de vida *transient*/*scoped* normal de um repositório); não compartilhe a mesma instância entre operações concorrentes.
+Use uma instância por operação: a captura do erro usa os eventos dela, e duas operações ao mesmo tempo se misturam.
 
-A API "crua" (`RepositorioAsyncAbstract<T>` / `RepositorioGenerico<T>`) permanece inalterada — quem quiser o retorno encapsulado usa as classes `*Result`. A adoção é incremental.
-
-### Herdeiros especializados
-
-`RepositorioGenericoResult<T>` é o equivalente encapsulado de `RepositorioGenerico<T>`: mesmos atalhos (`Lista(string)`, `PorAutoMinMax`), agora retornando `Result<T>`.
-
-```csharp
-public class ClienteRepo : RepositorioGenericoResult<Cliente>
-{
-    public ClienteRepo(IBDConexao bd) : base(bd) { }
-}
-
-Result<IEnumerable<Cliente>> r = await new ClienteRepo(conexao).Lista("silva");
-```
-
-### Sobrescrevendo para tratar entidades estrangeiras
-
-Os métodos `Result<T>` são **`virtual`**. Para orquestrar filhos/chaves estrangeiras, sobrescreva o método e chame `base.Método` (que executa o CRUD encapsulado da base), tratando as entidades relacionadas com outro repositório:
+Para gravar filhos junto com o pai, sobrescreva o método que devolve `Result<T>`:
 
 ```csharp
-public class PedidoRepo : RepositorioResult<Pedido>
+public class PedidoRepo(IBDConexao bd) : RepositorioResult<Pedido>(bd)
 {
-    private readonly RepositorioResult<ItemPedido> _itens;
-    public PedidoRepo(IBDConexao bd) : base(bd) => _itens = new RepositorioResult<ItemPedido>(bd);
+    private readonly RepositorioResult<ItemPedido> _itens = new(bd);
 
     public override async Task<Result<Pedido>> Atualizar(Pedido p)
     {
-        var r = await base.Atualizar(p);               // SQL do pai (encapsulado)
+        var r = await base.Atualizar(p);
         if (r.Sucesso)
             foreach (var item in p.Itens)
-                await _itens.Atualizar(item);          // trata filhos/FK com outro repositório
+                await _itens.Atualizar(item);   // cada gravação é uma transação própria
         return r;
     }
 }
 ```
 
-> **Caveat do `new` hiding:** sobrescreva os métodos `Result<T>` (virtuais) — **não** os métodos crus de `RepositorioAsyncAbstract<T>`. Como `base.X` resolve estaticamente para a base, um override do método cru não seria visto pelo caminho `Result<T>`. Por uma referência do tipo cru chamam-se as versões cruas; pelo tipo concreto (ou `RepositorioResult<T>`), as encapsuladas.
+Quem chama por uma variável do tipo `RepositorioAsyncAbstract<T>` cai nos métodos sem `Result`, e a sobrescrita não é usada.
 
 ---
 
-## Ciclo de vida em Windows Service (OnPause / OnContinue / OnStop)
-
-Exemplo recomendado para SQLite:
+## Índices
 
 ```csharp
-// OnPause: checkpoint leve, mantém WAL e operação para continuar depois
-await conexao.CheckpointSQLiteAsync();
+public class Produto : Basico, IPOCOIndexes
+{
+    public IEnumerable<IPOCOIndexes.IndexInfo> GetIndexes() =>
+    [
+        new() { IndexName = "IX_Produto_Descricao", Columns = ["Descricao"], IsUnique = false }
+    ];
+}
+```
 
-// OnContinue: retoma processamento normal
+- Criados e conferidos em `CriaTabela`. Se as colunas mudarem, o índice é refeito.
+- Só mexe nos que começam com `IX_NomeDaTabela_`: use sempre esse prefixo. Os desse prefixo que saírem de `GetIndexes` são apagados, menos quando a lista fica vazia.
+- Mudar só `IsUnique` ou a condição não refaz o índice: troque o nome.
+- **Índice parcial** (`Chaves`) só funciona no SQLite e só com valor nulo, que vira `WHERE [Campo] IS NULL`. Com outro valor, o SQLite recusa, os índices seguintes não são criados e `CriaTabela` devolve `true` mesmo assim. O erro só aparece em `ExceptionEvent`.
 
-// OnStop/OnShutdown: encerramento forte + dispose
-await conexao.LiberarLocksSQLiteAsync();
+---
+
+## SQLite: pausar e encerrar
+
+```csharp
+await conexao.CheckpointSQLiteAsync();      // pausa: leva o WAL para o arquivo principal e continua em WAL
+
+await conexao.LiberarLocksSQLiteAsync();    // fim do programa: também remove os arquivos -wal e -shm
 await conexao.DisposeAsync();
 ```
 
-`CheckpointSQLiteAsync` não altera `journal_mode`, portanto é apropriado para pausa temporária.
-`LiberarLocksSQLiteAsync` aplica `PRAGMA journal_mode=DELETE`, indicado para encerramento definitivo.
+As gravações do programa passam uma por vez, com espera de até 30 segundos. Cada operação abre a própria conexão.
 
 ---
 
-## Índices automáticos e parciais
+## Limitações conhecidas
 
-A biblioteca mantém suporte a índices definidos nas entidades via `IPOCOIndexes` e classe `Chave` (`Yordi.Tools`), inclusive com cláusula `WHERE`.
+Conferidas na 1.3.2:
 
-Para detalhes completos:
-
-- `INDEX_MANAGEMENT_DOCUMENTATION.md`
-
----
-
-## Shutdown gracioso (SQLite / WAL)
-
-Em `Host`, `Worker Service` ou `Windows Service`, finalize explicitamente a conexão no encerramento:
-
-```csharp
-await conexao.LiberarLocksSQLiteAsync();
-await conexao.DisposeAsync();
-```
-
-`LiberarLocksSQLiteAsync` aplica `PRAGMA journal_mode=DELETE`, o que faz o SQLite remover os arquivos auxiliares (`-wal`, `-shm`). `DisposeAsync` executa o checkpoint WAL e limpa os pools de conexão.
+- **Um banco SQLite por programa.** A primeira conexão define o arquivo. Um segundo `BDConexao`, com outro arquivo, **lê e grava no primeiro**, sem avisar, até que uma conexão que já foi usada seja descartada (`Dispose`).
+- **Lista sem resultado é `null`**, não uma lista vazia. Com `Result`, vem `NaoEncontrado`.
+- **Atualizar exige ao menos uma coluna além da chave.** Sem ela, o SQL sai inválido e dá erro.
+- **Texto nulo é gravado como vazio.** Por isso um índice único em coluna de texto opcional aceita só um registro sem valor.
+- **`DataInclusao` e `DataAlteracao`** ficam em UTC no SQLite e são convertidas para a hora local na leitura.
+- **`Upsert`** de um registro existente devolve o objeto sem o `Auto`. `AtualizarOuIncluir` devolve com ele.
+- **`TipoAutorInclusao`** é gravado, mas não vem preenchido no objeto que `Incluir` devolve; vem ao ler de novo.
 
 ---
 
 ## Evolução (resumo)
 
+- **1.3.2**
+  - **Novo:** propagação de `ControleAlteracao.TipoAutor` nos mesmos fluxos em que o ORM já propagava `ControleAlteracao.Usuario`
+  - **Novo:** `Insert`/`Update` por coluna agora preenchem `TipoAutorInclusao` e `TipoAutorAlteracao` quando presentes no POCO
+  - **Novo:** caminhos que materializam `ICommonColumns` em memória agora copiam `TipoAutorInclusao`/`TipoAutorAlteracao` de forma simétrica a `Usuario`
+  - dependência: `Yordi.Tools` 1.0.23
 - **1.3.1**
   - **Atualização:** dependência `Yordi.Tools` para `1.0.23` (com `ControleAlteracao` por cadeia de chamada via `AsyncLocal`)
   - **Compatibilidade:** sem mudança de API pública no ORM; adoção do novo comportamento de autoria ocorre via pacote `Yordi.Tools`
@@ -293,14 +239,6 @@ await conexao.DisposeAsync();
 
 ---
 
-## Contribuição
-
-Contribuições são bem-vindas via issues e pull requests.
-
 ## Licença
 
-MIT.
-
-## Autor
-
-Leopoldo Yordi (`leoyordi`).
+MIT. Autor: Leopoldo Yordi ([@leoyordi](https://github.com/leoyordi)).

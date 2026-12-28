@@ -1,3 +1,4 @@
 [submodule "Yordi.Tools"]
 	path = Yordi.Tools
 	url = https://github.com/leoyordi/Yordi.Tools.git
+	branch = 1.x
