@@ -55,6 +55,6 @@ jobs:
 
       - name: Publicar
         if: github.ref_type == 'tag'
-        run: dotnet nuget push pacote/*.nupkg --source https://api.nuget.org/v3/index.json --api-key $env:CHAVE
+        run: dotnet nuget push pacote\*.nupkg --source https://api.nuget.org/v3/index.json --api-key $env:CHAVE
         env:
           CHAVE: ${{ steps.nuget.outputs.NUGET_API_KEY }}
